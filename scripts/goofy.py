@@ -260,6 +260,28 @@ def zooms_pass(src, out, zs, sfx_dir, total, ass=None, extra=()):
     ff(*ins, "-filter_complex", f"[0:v]{vf}[v];{fa}", "-map", "[v]", "-map", "[a]", "-t", f"{total:.3f}", *ENC, out)
 
 
+def meme_card(path, out):
+    """Trim plain (white / black / flat) borders off a meme image and size it big for a full-screen takeover:
+    fills the width, and grows toward full height for wide memes, cropping at most ~20% of the sides."""
+    import numpy as np
+    w, h = [int(x) for x in subprocess.check_output(["ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries",
+                                                     "stream=width,height", "-of", "csv=p=0", path]).decode().split(",")[:2]]
+    raw = subprocess.check_output(["ffmpeg", "-nostdin", "-loglevel", "error", "-i", path, "-frames:v", "1",
+                                   "-f", "rawvideo", "-pix_fmt", "gray", "-"])
+    g = np.frombuffer(raw, np.uint8)[: w * h].reshape(h, w).astype(np.float32)
+    rows = np.where((g.std(axis=1) > 6) | (np.abs(g.mean(axis=1) - 128) < 100))[0]
+    cols = np.where((g.std(axis=0) > 6) | (np.abs(g.mean(axis=0) - 128) < 100))[0]
+    y0, y1 = (rows[0], rows[-1] + 1) if len(rows) > h * 0.3 else (0, h)
+    x0, x1 = (cols[0], cols[-1] + 1) if len(cols) > w * 0.3 else (0, w)
+    cw, ch = x1 - x0, y1 - y0
+    k = min(1350 / cw, max(1080 / cw, 1150 / ch))      # big, but never crop more than ~20% of the width (keep the joke)
+    sw, sh = int(cw * k) // 2 * 2, int(ch * k) // 2 * 2
+    sh = min(sh, 1700)
+    ff("-i", path, "-frames:v", "1", "-vf",
+       f"crop={cw}:{ch}:{x0}:{y0},scale={sw}:{sh}:flags=lanczos,crop=min(iw\\,1080):ih", out)
+    return out
+
+
 def spotlight_pass(src, out, spots, sfx_dir, total, punches=(), memes=()):
     """Clean edit for every vibe: a smooth zoom-in on the key moment (no shake, no flash) and a bold callout
     ("$686 REPAIR", "TOLL: $5") that pops in, with a soft whoosh + pop. Keeps the gameplay visible."""
@@ -307,16 +329,24 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
         fa += f"[{n}:a]aresample=48000,aformat=channel_layouts=stereo,{trim}adelay={int(z * 1000)}:all=1,volume={vol}[b{k}];"
         mix += f"[b{k}]"
     fa += f"{mix}amix=inputs={len(files) + 1}:duration=first:normalize=0,alimiter=limit=0.97[a]"
-    # Meme images: pop in (scale bounce) in the upper middle with a white border, about 1.5 s, then fade.
+    # Meme images: full-screen takeover. White flash, the meme slams in (big -> normal) with a short camera
+    # shake, then slowly pushes in over a blurred, darkened copy of itself while the meme sound plays; hard cut back.
     vchain, last = f"[0:v]{vf}[v0]", "v0"
     for j, m in enumerate([m for m in memes if m.get("image")]):
-        ins += ["-loop", "1", "-t", f"{total:.3f}", "-i", m["image"]]; n += 1
-        a, d = m["t"], float(m.get("dur", 1.6))
-        pop = f"if(lt(t-{a:.2f}\\,0.18)\\,0.3+0.85*(t-{a:.2f})/0.18\\,if(lt(t-{a:.2f}\\,0.3)\\,1.15-0.15*(t-{a:.2f}-0.18)/0.12\\,1))"
-        vchain += (f";[{n}:v]scale=560:560:force_original_aspect_ratio=decrease,pad=iw+16:ih+16:8:8:color=white,format=rgba,"
-                   f"fade=t=out:st={a + d - 0.25:.2f}:d=0.25:alpha=1,"
-                   f"scale=w='trunc(iw*max(0.01\\,{pop})/2)*2':h=-2:eval=frame[m{j}];"
-                   f"[{last}][m{j}]overlay=x=(W-w)/2:y=640-h/2:enable='between(t\\,{a:.2f}\\,{a + d:.2f})'[v{j + 1}]")
+        card = meme_card(m["image"], os.path.join(TMP, f"memecard{j}.png"))
+        ins += ["-loop", "1", "-framerate", "30", "-t", f"{total:.3f}", "-i", card]; n += 1
+        a, d = m["t"], float(m.get("dur", 2.0))
+        r = f"(t-{a:.2f})"
+        zoom = f"if(lt({r}\\,0.14)\\,1.45-0.45*max(0\\,{r})/0.14\\,1+0.07*({r}-0.14)/{d:.2f})"
+        shx = f"if(between({r}\\,0\\,0.4)\\,26*sin({r}*70)*(1-{r}/0.4)\\,0)"
+        shy = f"if(between({r}\\,0\\,0.4)\\,18*cos({r}*85)*(1-{r}/0.4)\\,0)"
+        vchain += (f";[{n}:v]format=yuv420p,split=2[mb{j}][mf{j}];"
+                   f"[mb{j}]scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920,boxblur=28:2,eq=brightness=-0.32:saturation=1.25[bg{j}];"
+                   f"[mf{j}]null,"
+                   f"scale=w='trunc(iw*({zoom})/2)*2':h=-2:eval=frame[fg{j}];"
+                   f"[bg{j}][fg{j}]overlay=x='(W-w)/2+{shx}':y='(H-h)/2+{shy}':eval=frame,"
+                   f"fade=t=in:st={a:.2f}:d=0.16:color=white,setsar=1[mm{j}];"
+                   f"[{last}][mm{j}]overlay=0:0:enable='between(t\\,{a:.2f}\\,{a + d:.2f})'[v{j + 1}]")
         last = f"v{j + 1}"
     ff(*ins, "-filter_complex", f"{vchain};{fa}", "-map", f"[{last}]", "-map", "[a]", "-t", f"{total:.3f}", *ENC, out)
 
