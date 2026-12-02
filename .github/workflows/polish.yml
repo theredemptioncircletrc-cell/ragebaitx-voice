@@ -43,6 +43,7 @@ jobs:
         with:
           python-version: "3.12"
       - name: Install tools
+        timeout-minutes: 8
         run: |
           sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg jq fonts-dejavu-core >/dev/null
           pip install -q faster-whisper
@@ -80,6 +81,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Install tools
+        timeout-minutes: 8
         run: sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg jq fonts-dejavu-core python3-numpy >/dev/null
       - name: Make the Short
         id: render
