@@ -82,7 +82,7 @@ def extract(sources, idx, out):
     os.makedirs(out, exist_ok=True)
     refs = torch.stack([embed(p) for p in sorted(glob.glob("ref/*.wav"))])
     centre = refs.mean(0); centre = centre / centre.norm()
-    kept, seen = [], 0.0
+    kept, seen, embs = [], 0.0, {}
     for fid, name in files:
         url = f"https://drive.usercontent.google.com/download?id={fid}&export=download&confirm=t"
         src = "src.wav"
@@ -99,10 +99,12 @@ def extract(sources, idx, out):
         for a, b in phrases(mono):
             p = os.path.join(out, f"{fid[:8]}_{int(a * 100):07d}.wav")
             sh("ffmpeg", "-nostdin", "-loglevel", "error", "-y", "-ss", f"{a:.2f}", "-to", f"{b:.2f}", "-i", mono, p)
-            s = float((embed(p) * centre).sum())
+            e = embed(p)
+            s = float((e * centre).sum())
             seen += b - a
-            if s >= 0.30:   # keep nearly everything with its score; the merge step picks the cutoff
+            if s >= 0.15:   # keep nearly everything; the merge step learns the narrator and picks the cutoff
                 kept.append([os.path.basename(p), round(s, 3), round(b - a, 2)])
+                embs[os.path.basename(p)] = e.numpy()
             else:
                 os.remove(p)
         sc = sorted(k[1] for k in kept[n0:])
@@ -112,25 +114,40 @@ def extract(sources, idx, out):
             os.remove(f)
         sh("rm", "-rf", "sep")
     json.dump(kept, open(os.path.join(out, "scores.json"), "w"))
+    import numpy as np
+    np.savez(os.path.join(out, "emb.npz"), **{k.replace(".wav", ""): v for k, v in embs.items()})
     print(f"Group {idx}: {len(kept)} phrases kept, {sum(k[2] for k in kept) / 60:.1f} min of {seen / 60:.1f} min of speech")
 
-def merge(indir, minutes, outzip, min_score="0.5"):
-    allk = []
+def merge(indir, minutes, outzip, min_score="0.6"):
+    """1) the reference clips only point at the narrator: take the phrases that match them best,
+    2) learn the narrator as heard IN the videos (average of those phrases), 3) re-score every phrase against
+    that and keep the best ones."""
+    import numpy as np
+    rows, E = [], []
     for sj in glob.glob(f"{indir}/*/scores.json"):
         d = os.path.dirname(sj)
-        allk += [(s, l, os.path.join(d, f)) for f, s, l in json.load(open(sj))]
-    allk.sort(reverse=True)
-    import collections
-    hist = collections.Counter(round(int(s * 20) / 20, 2) for s, l, p in allk)
-    print("Match score spread (score: minutes):", {k: round(sum(l for s, l, p in allk if round(int(s * 20) / 20, 2) == k) / 60, 1) for k in sorted(hist)})
-    allk = [x for x in allk if x[0] >= float(min_score)]
+        z = np.load(os.path.join(d, "emb.npz"))
+        for f, s, l in json.load(open(sj)):
+            rows.append((s, l, os.path.join(d, f))); E.append(z[f.replace(".wav", "")])
+    E = np.stack(E); E = E / np.linalg.norm(E, axis=1, keepdims=True)
+    ref_s = np.array([r[0] for r in rows])
+    seed = np.argsort(-ref_s)[: max(20, len(rows) // 10)]        # best reference matches = the narrator
+    c = E[seed].mean(0); c /= np.linalg.norm(c)
+    for _ in range(3):                                            # refine on the narrator as heard in the videos
+        s2 = E @ c
+        top = np.argsort(-s2)[: max(40, len(rows) // 3)]
+        c = E[top].mean(0); c /= np.linalg.norm(c)
+    s2 = E @ c
+    mins = lambda m: round(sum(rows[i][1] for i in range(len(rows)) if m(i)) / 60, 1)
+    print("Narrator match spread (score: minutes):", {float(round(t, 2)): mins(lambda i, t=t: t <= s2[i] < t + 0.05) for t in np.arange(0.0, 1.0, 0.05)})
+    order = [i for i in np.argsort(-s2) if s2[i] >= float(min_score)]
     os.makedirs("dataset", exist_ok=True)
     tot, n = 0.0, 0
-    for s, l, p in allk:
+    for i in order:
         if tot >= float(minutes) * 60:
             break
-        sh("cp", p, f"dataset/unarine_{n:04d}.wav"); tot += l; n += 1
-    print(f"Dataset: {n} phrases, {tot / 60:.1f} min (match scores {allk[0][0] if allk else 0:.2f} .. {allk[n - 1][0] if n else 0:.2f})")
+        sh("cp", rows[i][2], f"dataset/unarine_{n:04d}.wav"); tot += rows[i][1]; n += 1
+    print(f"Dataset: {n} phrases, {tot / 60:.1f} min (narrator match {s2[order[0]]:.2f} .. {s2[order[n - 1]]:.2f})" if n else "Dataset: empty")
     sh("zip", "-qr", outzip, "dataset")
     print(f"::notice::Dataset {n} phrases, {tot / 60:.1f} min")
 

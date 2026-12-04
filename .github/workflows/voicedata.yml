@@ -10,7 +10,7 @@ on:
       voice_id: { description: "ElevenLabs voice ID", required: true, default: "FDvpaVtxxesVWTcqLeBC" }
       minutes: { description: "minutes of speech in the dataset", required: false, default: "35" }
       upload_url: { description: "Drive resumable upload link for the zip", required: true }
-      min_score: { description: "lowest voice-match score to keep (0-1)", required: false, default: "0.5" }
+      min_score: { description: "lowest voice-match score to keep (0-1)", required: false, default: "0.6" }
 jobs:
   ref:
     runs-on: ubuntu-24.04
@@ -52,6 +52,7 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
+      - run: pip install -q "numpy<2"
       - uses: actions/download-artifact@v4
         with: { pattern: "kept-*", path: kept }
       - run: python3 scripts/voice_extract.py merge kept ${{ inputs.minutes }} unarine_voice_dataset.zip ${{ inputs.min_score }} && ls -lh unarine_voice_dataset.zip
