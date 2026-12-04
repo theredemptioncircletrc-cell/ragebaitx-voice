@@ -148,6 +148,9 @@ def merge(indir, minutes, outzip, min_score="0.6"):
             break
         sh("cp", rows[i][2], f"dataset/unarine_{n:04d}.wav"); tot += rows[i][1]; n += 1
     print(f"Dataset: {n} phrases, {tot / 60:.1f} min (narrator match {s2[order[0]]:.2f} .. {s2[order[n - 1]]:.2f})" if n else "Dataset: empty")
+    if tot < 600:
+        print(f"::error::Only {tot / 60:.1f} min matched the narrator, not enough for a good voice model. Not uploading.")
+        sys.exit(1)
     sh("zip", "-qr", outzip, "dataset")
     print(f"::notice::Dataset {n} phrases, {tot / 60:.1f} min")
 
