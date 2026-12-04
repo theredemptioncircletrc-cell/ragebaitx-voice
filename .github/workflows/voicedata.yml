@@ -1,0 +1,23 @@
+name: Voice dataset
+# Collects clean samples of one ElevenLabs voice from the account's generation history (no credits used),
+# for training an Applio (RVC) model of that voice. Saves voice_dataset.zip as a release asset "voice-dataset".
+permissions:
+  contents: write
+on:
+  workflow_dispatch:
+    inputs:
+      voice_id: { description: "ElevenLabs voice ID", required: true, default: "FDvpaVtxxesVWTcqLeBC" }
+      minutes: { description: "how many minutes of speech to collect", required: false, default: "40" }
+      dry_run: { description: "true = only count what is available", required: false, default: "true" }
+jobs:
+  collect:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install tools
+        timeout-minutes: 8
+        run: for k in 1 2 3; do sudo timeout 150 apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=20 update -qq && sudo timeout 240 apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=20 install -y -qq ffmpeg jq >/dev/null && break; sleep 5; done
+      - name: Collect
+        env: { KEY: "${{ secrets.ELEVENLABS_API_KEY }}", VID: "${{ inputs.voice_id }}", MINUTES: "${{ inputs.minutes }}", DRY: "${{ inputs.dry_run }}", GH_TOKEN: "${{ github.token }}" }
+        run: python3 scripts/voice_dataset.py
