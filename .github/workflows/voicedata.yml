@@ -1,23 +1,55 @@
 name: Voice dataset
-# Collects clean samples of one ElevenLabs voice from the account's generation history (no credits used),
-# for training an Applio (RVC) model of that voice. Saves voice_dataset.zip as a release asset "voice-dataset".
+# Builds an Applio (RVC) training set of the Unarine voice from finished, narrated videos:
+# Demucs splits the voice from game sound / music, a speaker check keeps only phrases that match the clean
+# reference clips from the ElevenLabs history, the best ~MINUTES go into a zip uploaded to Drive.
 permissions:
-  contents: write
+  contents: read
 on:
   workflow_dispatch:
     inputs:
       voice_id: { description: "ElevenLabs voice ID", required: true, default: "FDvpaVtxxesVWTcqLeBC" }
-      minutes: { description: "how many minutes of speech to collect", required: false, default: "40" }
-      dry_run: { description: "true = only count what is available", required: false, default: "true" }
+      minutes: { description: "minutes of speech in the dataset", required: false, default: "35" }
+      upload_url: { description: "Drive resumable upload link for the zip", required: true }
 jobs:
-  collect:
+  ref:
     runs-on: ubuntu-24.04
-    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
+      - run: python3 scripts/voice_extract.py ref ref
+        env: { KEY: "${{ secrets.ELEVENLABS_API_KEY }}", VID: "${{ inputs.voice_id }}" }
+      - uses: actions/upload-artifact@v4
+        with: { name: ref, path: ref }
+  extract:
+    needs: ref
+    runs-on: ubuntu-24.04
+    timeout-minutes: 300
+    strategy:
+      fail-fast: false
+      matrix: { group: [0, 1, 2, 3, 4, 5] }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.11" }
       - name: Install tools
-        timeout-minutes: 8
-        run: for k in 1 2 3; do sudo timeout 150 apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=20 update -qq && sudo timeout 240 apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=20 install -y -qq ffmpeg jq >/dev/null && break; sleep 5; done
-      - name: Collect
-        env: { KEY: "${{ secrets.ELEVENLABS_API_KEY }}", VID: "${{ inputs.voice_id }}", MINUTES: "${{ inputs.minutes }}", DRY: "${{ inputs.dry_run }}", GH_TOKEN: "${{ github.token }}" }
-        run: python3 scripts/voice_dataset.py
+        timeout-minutes: 20
+        run: |
+          for k in 1 2 3; do sudo timeout 150 apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=20 update -qq && sudo timeout 240 apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=20 install -y -qq ffmpeg >/dev/null && break; sleep 5; done
+          pip install -q --timeout 60 --retries 5 torch torchaudio --index-url https://download.pytorch.org/whl/cpu
+          pip install -q --timeout 60 --retries 5 demucs speechbrain soundfile
+      - uses: actions/download-artifact@v4
+        with: { name: ref, path: ref }
+      - run: python scripts/voice_extract.py extract voice_sources.json ${{ matrix.group }} kept
+      - uses: actions/upload-artifact@v4
+        with: { name: "kept-${{ matrix.group }}", path: kept }
+  merge:
+    needs: extract
+    if: always()
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { pattern: "kept-*", path: kept }
+      - run: python3 scripts/voice_extract.py merge kept ${{ inputs.minutes }} unarine_voice_dataset.zip && ls -lh unarine_voice_dataset.zip
+      - name: Upload to Drive (16 - Voice Training)
+        env: { UPLOAD_URL: "${{ inputs.upload_url }}" }
+        run: python3 scripts/drive_upload.py unarine_voice_dataset.zip "$UPLOAD_URL" drive.json && cat drive.json
