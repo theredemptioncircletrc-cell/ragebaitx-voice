@@ -37,14 +37,16 @@ def main():
     lo, hi = cw / 2, max(cw / 2, min(iw, max_right) - cw / 2)
     px = [(t, min(hi, max(lo, x * iw)) - cw / 2) for (t, _), x in zip(clean, sm)]
     # Piecewise-linear x(t): hold the first value before the first point, the last value after the last.
-    expr = f"{px[-1][1]:.1f}"
-    for i in range(len(px) - 2, -1, -1):
+    # Written as a flat sum of segments (not nested ifs), so long clips with many points never hit
+    # ffmpeg's expression depth limit.
+    terms = [f"lt(t,{px[0][0]:.2f})*{px[0][1]:.1f}"]
+    for i in range(len(px) - 1):
         (t0, x0), (t1, x1) = px[i], px[i + 1]
         if t1 <= t0:
             continue
-        seg = f"{x0:.1f}+({x1 - x0:.1f})*(t-({t0:.2f}))/{t1 - t0:.2f}"
-        expr = f"if(lt(t,{t1:.2f}),{seg},{expr})"
-    expr = f"if(lt(t,{px[0][0]:.2f}),{px[0][1]:.1f},{expr})"
+        terms.append(f"gte(t,{t0:.2f})*lt(t,{t1:.2f})*({x0:.1f}+({x1 - x0:.1f})*(t-{t0:.2f})/{t1 - t0:.2f})")
+    terms.append(f"gte(t,{px[-1][0]:.2f})*{px[-1][1]:.1f}")
+    expr = "+".join(terms)
     print(f"crop={cw}:{ih}:" + expr.replace(",", "\\,") + ":0")
 
 
