@@ -101,23 +101,29 @@ def extract(sources, idx, out):
             sh("ffmpeg", "-nostdin", "-loglevel", "error", "-y", "-ss", f"{a:.2f}", "-to", f"{b:.2f}", "-i", mono, p)
             s = float((embed(p) * centre).sum())
             seen += b - a
-            if s >= 0.55:
+            if s >= 0.30:   # keep nearly everything with its score; the merge step picks the cutoff
                 kept.append([os.path.basename(p), round(s, 3), round(b - a, 2)])
             else:
                 os.remove(p)
-        print(f"{name[:60]}: kept {len(kept) - n0} phrases")
+        sc = sorted(k[1] for k in kept[n0:])
+        q = (lambda f: sc[int(f * (len(sc) - 1))] if sc else 0)
+        print(f"{name[:60]}: {len(kept) - n0} phrases, match score median {q(0.5):.2f} (10%: {q(0.1):.2f}, 90%: {q(0.9):.2f})")
         for f in [src, mono]:
             os.remove(f)
         sh("rm", "-rf", "sep")
     json.dump(kept, open(os.path.join(out, "scores.json"), "w"))
     print(f"Group {idx}: {len(kept)} phrases kept, {sum(k[2] for k in kept) / 60:.1f} min of {seen / 60:.1f} min of speech")
 
-def merge(indir, minutes, outzip):
+def merge(indir, minutes, outzip, min_score="0.5"):
     allk = []
     for sj in glob.glob(f"{indir}/*/scores.json"):
         d = os.path.dirname(sj)
         allk += [(s, l, os.path.join(d, f)) for f, s, l in json.load(open(sj))]
     allk.sort(reverse=True)
+    import collections
+    hist = collections.Counter(round(int(s * 20) / 20, 2) for s, l, p in allk)
+    print("Match score spread (score: minutes):", {k: round(sum(l for s, l, p in allk if round(int(s * 20) / 20, 2) == k) / 60, 1) for k in sorted(hist)})
+    allk = [x for x in allk if x[0] >= float(min_score)]
     os.makedirs("dataset", exist_ok=True)
     tot, n = 0.0, 0
     for s, l, p in allk:
@@ -129,4 +135,4 @@ def merge(indir, minutes, outzip):
     print(f"::notice::Dataset {n} phrases, {tot / 60:.1f} min")
 
 if __name__ == "__main__":
-    {"ref": lambda: ref(sys.argv[2]), "extract": lambda: extract(*sys.argv[2:5]), "merge": lambda: merge(*sys.argv[2:5])}[sys.argv[1]]()
+    {"ref": lambda: ref(sys.argv[2]), "extract": lambda: extract(*sys.argv[2:5]), "merge": lambda: merge(*sys.argv[2:6])}[sys.argv[1]]()
