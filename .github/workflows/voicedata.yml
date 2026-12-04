@@ -38,7 +38,8 @@ jobs:
         run: |
           for k in 1 2 3; do sudo timeout 150 apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=20 update -qq && sudo timeout 240 apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=20 install -y -qq ffmpeg >/dev/null && break; sleep 5; done
           pip install -q --timeout 60 --retries 5 torch==2.5.1 torchaudio==2.5.1 --index-url https://download.pytorch.org/whl/cpu
-          pip install -q --timeout 60 --retries 5 demucs==4.0.1 speechbrain==1.0.3 soundfile "numpy<2"
+          pip install -q --timeout 60 --retries 5 demucs==4.0.1 speechbrain==1.0.3 soundfile requests "huggingface_hub<0.30" "numpy<2"
+          python -c "from speechbrain.inference.speaker import EncoderClassifier as E; E.from_hparams(source=\"speechbrain/spkrec-ecapa-voxceleb\", savedir=\"/tmp/ecapa\"); import demucs; print(\"voice tools ready\")"
       - uses: actions/download-artifact@v4
         with: { name: ref, path: ref }
       - run: python scripts/voice_extract.py extract voice_sources.json ${{ matrix.group }} kept
