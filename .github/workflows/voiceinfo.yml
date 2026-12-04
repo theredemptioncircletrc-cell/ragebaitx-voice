@@ -1,0 +1,15 @@
+name: Voice info
+# Helper: shows what kind of ElevenLabs voice an ID is (own clone, designed, library...) and the account's credits.
+on:
+  workflow_dispatch:
+    inputs:
+      voice_id: { description: "ElevenLabs voice ID", required: true }
+jobs:
+  info:
+    runs-on: ubuntu-24.04
+    steps:
+      - env: { KEY: "${{ secrets.ELEVENLABS_API_KEY }}", VID: "${{ inputs.voice_id }}" }
+        run: |
+          curl -sS -H "xi-api-key: $KEY" "https://api.elevenlabs.io/v1/voices/$VID" \
+            | jq '{name, category, description, labels, is_owner, sharing: (.sharing // {} | {status, original_voice_id, public_owner_id, liked_by_count, cloned_by_count}), fine_tuning: (.fine_tuning // {} | {is_allowed_to_fine_tune, state}), samples: ((.samples // []) | length)}'
+          curl -sS -H "xi-api-key: $KEY" "https://api.elevenlabs.io/v1/user/subscription" | jq '{tier, character_count, character_limit, next_character_count_reset_unix, status}'
