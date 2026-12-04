@@ -15,6 +15,9 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
+      - name: Install tools
+        timeout-minutes: 8
+        run: for k in 1 2 3; do sudo timeout 150 apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=20 update -qq && sudo timeout 240 apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=20 install -y -qq ffmpeg >/dev/null && break; sleep 5; done
       - run: python3 scripts/voice_extract.py ref ref
         env: { KEY: "${{ secrets.ELEVENLABS_API_KEY }}", VID: "${{ inputs.voice_id }}" }
       - uses: actions/upload-artifact@v4
@@ -43,7 +46,7 @@ jobs:
         with: { name: "kept-${{ matrix.group }}", path: kept }
   merge:
     needs: extract
-    if: always()
+    if: always() && needs.extract.result != 'skipped' && needs.extract.result != 'cancelled'
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
