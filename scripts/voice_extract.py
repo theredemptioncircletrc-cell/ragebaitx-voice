@@ -42,7 +42,9 @@ def embed(path):
     from speechbrain.inference.speaker import EncoderClassifier
     if _enc is None:
         _enc = EncoderClassifier.from_hparams(source="speechbrain/spkrec-ecapa-voxceleb", savedir="/tmp/ecapa", run_opts={"device": "cpu"})
-    w, sr = torchaudio.load(path)
+    import soundfile as sf
+    a, sr = sf.read(path, dtype="float32", always_2d=True)
+    w = torch.from_numpy(a.T.copy())
     if sr != 16000:
         w = torchaudio.functional.resample(w, sr, 16000)
     e = _enc.encode_batch(w.mean(0, keepdim=True)).squeeze()
