@@ -17,8 +17,17 @@ def dur(p):
 def ref(out):
     os.makedirs(out, exist_ok=True)
     key, vid = os.environ["KEY"], os.environ["VID"]
-    req = urllib.request.Request(f"https://api.elevenlabs.io/v1/history?page_size=100&voice_id={vid}", headers={"xi-api-key": key})
-    items = [x for x in json.load(urllib.request.urlopen(req))["history"] if x.get("voice_id") == vid]
+    items, after = [], None
+    while True:  # page through the whole history; keep this voice's items
+        q = f"https://api.elevenlabs.io/v1/history?page_size=1000&voice_id={vid}" + (f"&start_after_history_item_id={after}" if after else "")
+        j = json.load(urllib.request.urlopen(urllib.request.Request(q, headers={"xi-api-key": key})))
+        h = j.get("history", [])
+        items += [x for x in h if x.get("voice_id") == vid]
+        if not j.get("has_more") or not h:
+            break
+        after = j.get("last_history_item_id")
+    if not items:
+        print("::error::No clean reference clips of this voice in the ElevenLabs history."); sys.exit(1)
     for k, x in enumerate(items):
         r = urllib.request.Request(f"https://api.elevenlabs.io/v1/history/{x['history_item_id']}/audio", headers={"xi-api-key": key})
         open(f"{out}/r{k}.mp3", "wb").write(urllib.request.urlopen(r).read())
